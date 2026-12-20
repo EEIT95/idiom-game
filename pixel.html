@@ -129,6 +129,7 @@
   /* 資料來源與授權：平常收起，點右上角 ⓘ 才彈出（position:fixed，不佔版面、不影響 fit()）。內容仍完整，供授權標示使用 */
   #aboutBtn, #sndBtn { position: fixed; top: 10px; z-index: 60; width: 36px; height: 36px; padding: 0; font-size: 18px; line-height: 36px; text-align: center; }
   #aboutBtn { right: 12px; } #sndBtn { right: 60px; }
+  #sndBtn.sfxonly { color: var(--l6); } #sndBtn.sfxonly::after { content: "音"; position: absolute; right: -2px; bottom: -4px; font-size: 11px; line-height: 1; color: var(--l8); text-shadow: var(--ol1); }
   #sndBtn.off { color: var(--l6); } #sndBtn.off::after { content: "✕"; position: absolute; right: -2px; bottom: -4px; font-size: 12px; line-height: 1; color: var(--l1); text-shadow: var(--ol1); }
   #side #foot { display: none; position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 80; width: min(540px, 90vw); max-height: 86vh; overflow-y: auto;
                 margin: 0; padding: 16px 18px; text-align: left; font-size: 14px; line-height: 1.7; color: var(--ink); background: var(--cream);
@@ -438,7 +439,7 @@ addEventListener('resize', fit);
 function build() {
   if (typeof celHide === 'function' && typeof celEl !== 'undefined') celHide();   // 換關或重來時關掉慶祝畫面
   L = LEVELS[cur]; saveProgress(cur);
-  document.getElementById('sub').textContent = `${stars(tierOf(cur))} ${TIER_NAMES[tierOf(cur) - 1]}　第 ${posOf(cur) + 1} / ${PER_TIER} 關（${THEMES[cur % THEMES.length].name}） ・ 每條彩色線（依箭頭方向讀）都要連成一個成語，交叉的字兩邊共用`;
+  document.getElementById('sub').textContent = `${stars(tierOf(cur))} ${TIER_NAMES[tierOf(cur) - 1]}　第 ${posOf(cur) + 1} / ${PER_TIER} 關`;
   renderNav(false);
   // 只顯示有用到的範圍，不浪費空白列／欄
   bounds = { r0: Math.min(...L.cells.map(x => x.r)), r1: Math.max(...L.cells.map(x => x.r)),
@@ -769,8 +770,9 @@ document.getElementById('reset').onclick = build;
 document.getElementById('restart').onclick = () => { if (confirm('重新開局會清除目前的進度，回到 ★1 第 1 關，並重新排列各關順序。確定嗎？')) { LEVELS = makeRun(); cur = 0; build(); } };
 
 // ---------- 8-bit 音效（預設靜音；按右上角 ♪ 才開。用 Web Audio 產生方波，沒有外部音檔）----------
-let sndOn = false, actx = null;
-try { sndOn = localStorage.getItem('idiomPixel.sound') === '1'; } catch (_) {}
+let sndMode = 0, sndOn = false, actx = null;   // sndMode：0 全關（預設）／1 音效＋背景音樂／2 只有音效
+try { sndMode = +localStorage.getItem('idiomPixel.sound') || 0; } catch (_) {}
+sndOn = sndMode > 0;
 const SFX = { place: [[660, .05]], ok: [[523, .07], [659, .07], [784, .12]], bad: [[160, .12, 'sawtooth'], [120, .16, 'sawtooth']],
               win: [[523, .1], [659, .1], [784, .1], [1047, .3]], hint: [[880, .06], [1175, .1]] };
 function sfx(kind) {
@@ -784,10 +786,87 @@ function sfx(kind) {
   const _rl = refreshLines; refreshLines = () => { const ok0 = document.querySelectorAll('.line.ok').length, bad0 = document.querySelectorAll('.cell.bad').length; _rl(); if (document.querySelectorAll('.line.ok').length > ok0) sfx('ok'); else if (document.querySelectorAll('.cell.bad').length > bad0) sfx('bad'); };
   const _cs = celShow; celShow = () => { _cs(); sfx('win'); };
   const _toast = toast; toast = m => { _toast(m); if (/獲得一次提示/.test(m)) sfx('hint'); }; }
+// ---------- 8-bit 背景音樂（原創小調：C 大調五聲音階，方波主旋律＋三角波低音；用排程器逐拍排進 Web Audio，沒有音檔）----------
+// ===== 5 首背景音樂（依星級換曲：★1–2、★3–4、★5–6、★7–8、★9–10 各一首，越後面越快、越緊張）=====
+// 曲式：A 主題 → A 再來一次（加琶音與小鈸）→ B 副歌 → C 橋段（稀疏安靜）→ B 或 A 收尾。每段 8 小節、每小節 8 個八分音符
+// 旋律字串：小節以 | 分隔，- 是休止，音名 C4＝中央 C，# 升、b 降；r 是各小節的和弦根音（MIDI），q 是大(M)小(m)和弦
+const SONGS = [
+  { name: '春日啟程（C 大調）', step: .234,   // ★1–2：約 75 秒
+    mels: { A: { r: [48, 45, 41, 43, 48, 45, 41, 43], q: 'MmMMMmMM', m: 'E4 G4 A4 G4 E4 D4 C4 D4|E4 G4 E4 D4 C4 D4 E4 -|A4 G4 E4 G4 A4 C5 A4 G4|G4 E4 D4 E4 G4 D4 C4 -|E4 G4 C5 G4 E4 G4 A4 G4|A4 C5 A4 G4 E4 G4 A4 -|C5 A4 G4 A4 C5 D5 C5 A4|G4 A4 G4 D4 E4 D4 C4 -' }, A2: { r: [48, 45, 41, 43, 48, 45, 41, 43], q: 'MmMMMmMM', m: 'C5 - G4 C5 E5 D5 C5 G4|A4 C5 E5 C5 A4 C5 D5 -|C5 A4 G4 A4 C5 A4 G4 E4|D4 G4 A4 G4 D5 C5 A4 G4|E5 D5 C5 D5 E5 G5 E5 D5|C5 E5 D5 C5 A4 C5 A4 -|A4 C5 A4 G4 E4 G4 A4 C5|D5 C5 A4 G4 D4 E4 G4 -' }, B: { r: [41, 43, 40, 45, 41, 43, 48, 48], q: 'MMmmMMMM', m: 'A4 A4 C5 A4 G4 A4 C5 D5|D5 D5 G5 D5 C5 D5 B4 A4|E5 D5 B4 D5 E5 G5 E5 D5|C5 E5 A5 E5 C5 E5 D5 C5|A4 C5 F5 C5 A4 C5 D5 E5|D5 B4 G4 B4 D5 G5 E5 D5|E5 G5 E5 C5 D5 E5 G5 E5|C5 - E5 - G5 - C6 -' }, C: { r: [45, 41, 48, 43, 45, 41, 43, 43], q: 'mMMMmMMM', m: 'E5 - - - C5 - - -|A4 - C5 - A4 - - -|G4 - E4 - G4 - C5 -|D5 - - - B4 - D5 -|E5 - A5 - G5 - E5 -|C5 - A4 - F4 - A4 -|D5 - E5 - D5 - B4 -|G4 - A4 - B4 - D5 -' }, Af: { r: [48, 45, 41, 43, 48, 45, 41, 43], q: 'MmMMMmMM', m: 'E4 G4 A4 G4 E4 D4 C4 D4|E4 G4 E4 D4 C4 D4 E4 -|A4 G4 E4 G4 A4 C5 A4 G4|G4 E4 D4 E4 G4 D4 C4 -|E4 G4 C5 G4 E4 G4 A4 G4|A4 C5 A4 G4 E4 G4 A4 -|C5 A4 G4 A4 C5 D5 C5 A4|D5 B4 G4 A4 B4 D5 G5 -' } },
+    secs: [['A', 'a', 0, 0], ['A2', 'a', 0, 0], ['B', 'b', 1, 1], ['C', 's', 0, 0], ['Af', 'a', 1, 1]] },
+  { name: '暮色山徑（A 小調）', step: .22,   // ★3–4：約 70 秒
+    mels: {
+      A: { r: [45, 41, 48, 43, 45, 41, 43, 43], q: 'mMMMmMMM', m: 'A4 - C5 E5 D5 C5 A4 -|A4 C5 A4 F4 A4 C5 D5 -|E5 - D5 C5 G4 C5 E5 -|D5 B4 G4 B4 D5 - G4 -|A4 C5 E5 A5 G5 E5 C5 A4|F5 E5 C5 A4 C5 E5 D5 C5|B4 D5 G5 D5 B4 G4 B4 D5|E5 D5 B4 G4 A4 - - -' },
+      B: { r: [41, 43, 45, 40, 41, 43, 45, 45], q: 'MMmmMMmm', m: 'C5 C5 A4 C5 F5 E5 C5 A4|D5 D5 B4 D5 G5 F5 D5 B4|E5 E5 C5 E5 A5 G5 E5 C5|B4 B4 G4 B4 E5 D5 B4 G4|A4 C5 F5 A5 G5 F5 E5 C5|B4 D5 G5 B5 A5 G5 F5 D5|C5 E5 A5 E5 C5 E5 A4 -|A4 - C5 - E5 - A5 -' },
+      C: { r: [45, 43, 41, 40, 45, 43, 41, 43], q: 'mMMmmMMM', m: 'E5 - - D5 - - C5 -|D5 - - B4 - - G4 -|C5 - - A4 - - F4 -|B4 - E5 - G5 - E5 -|A4 - C5 - E5 - C5 -|B4 - D5 - G5 - D5 -|A4 - C5 - F5 - C5 -|D5 - G4 - B4 - D5 -' } },
+    secs: [['A', 'a', 0, 0], ['A', 'a', 1, 1], ['B', 'b', 1, 1], ['C', 's', 0, 0], ['A', 'a', 1, 1]] },
+  { name: '晴空疾行（G 大調）', step: .205,   // ★5–6：約 79 秒
+    mels: {
+      A: { r: [43, 40, 48, 50, 43, 40, 48, 50], q: 'MmMMMmMM', m: 'G4 B4 D5 B4 G4 B4 D5 G5|E5 D5 B4 G4 E4 G4 B4 -|C5 E5 G5 E5 C5 E5 G5 E5|D5 F#5 A5 F#5 D5 A4 D5 -|B4 D5 G5 D5 B4 D5 G5 B5|G5 E5 B4 E5 G5 B5 G5 E5|E5 G5 C6 G5 E5 C5 E5 G5|F#5 A5 D5 F#5 A4 D5 A4 -' },
+      B: { r: [48, 50, 47, 40, 48, 50, 43, 43], q: 'MMmmMMMM', m: 'C5 C5 E5 G5 C6 B5 G5 E5|D5 D5 F#5 A5 D6 C6 A5 F#5|B4 B4 D5 F#5 B5 A5 F#5 D5|E5 E5 G5 B5 E6 D6 B5 G5|E5 G5 C6 G5 E5 G5 C6 E6|F#5 A5 D6 A5 F#5 A5 D6 A5|G5 B5 D6 B5 G5 B5 D6 -|G5 - B5 - D6 - G6 -' },
+      C: { r: [40, 48, 43, 50, 40, 48, 50, 50], q: 'mMMMmMMM', m: 'B4 - - G4 - - E4 -|C5 - - E5 - - G5 -|D5 - B4 - G4 - B4 -|A4 - D5 - F#5 - A5 -|G5 - E5 - B4 - E5 -|E5 - G5 - C6 - G5 -|A5 - F#5 - D5 - F#5 -|D5 - E5 - F#5 - A5 -' } },
+    secs: [['A', 'a', 0, 0], ['A', 'b', 1, 1], ['B', 'b', 1, 1], ['C', 's', 0, 0], ['B', 'b', 1, 1], ['A', 'b', 1, 1]] },
+  { name: '暗潮逼近（D 小調）', step: .19,   // ★7–8：約 73 秒
+    mels: {
+      A: { r: [50, 46, 41, 48, 50, 46, 43, 45], q: 'mMMMmMmM', m: 'D5 F5 A5 F5 D5 F5 A5 -|Bb4 D5 F5 D5 Bb4 D5 F5 G5|A4 C5 F5 C5 A4 C5 F5 -|G4 C5 E5 G5 E5 C5 G4 -|D5 A5 F5 D5 A4 D5 F5 A5|Bb5 A5 F5 D5 Bb4 D5 F5 D5|G4 Bb4 D5 G5 D5 Bb4 D5 -|A4 C#5 E5 A5 E5 C#5 A4 -' },
+      B: { r: [43, 50, 46, 45, 43, 50, 45, 50], q: 'mmMMmmMm', m: 'G5 G5 Bb5 D6 G5 Bb5 A5 G5|F5 F5 A5 D6 F5 A5 G5 F5|D5 D5 F5 Bb5 D5 F5 E5 D5|C#5 E5 A5 E5 C#5 E5 A4 -|Bb5 A5 G5 Bb5 D6 C6 Bb5 G5|A5 G5 F5 A5 D6 C6 A5 F5|E5 A5 C#6 A5 E5 A5 C#6 E6|D6 - A5 - F5 - D5 -' },
+      C: { r: [50, 48, 46, 45, 50, 43, 45, 45], q: 'mMMMmmMM', m: 'A4 - - F5 - - D5 -|G4 - - E5 - - C5 -|F5 - - D5 - - Bb4 -|E5 - - C#5 - - A4 -|D5 - F5 - A5 - F5 -|G5 - Bb5 - D6 - Bb5 -|C#6 - A5 - E5 - C#5 -|E5 - A4 - C#5 - E5 -' } },
+    secs: [['A', 'b', 0, 1], ['A', 'b', 1, 1], ['B', 'b', 1, 1], ['C', 's', 0, 0], ['B', 'b', 1, 1], ['A', 'b', 1, 1]] },
+  { name: '終局之塔（E 小調）', step: .18,   // ★9–10：約 69 秒
+    mels: {
+      A: { r: [40, 48, 43, 50, 40, 48, 45, 47], q: 'mMMMmMmM', m: 'E5 G5 B5 G5 E5 G5 B5 E6|E5 G5 C6 G5 E5 G5 C6 B5|D5 G5 B5 G5 D5 G5 B5 D6|F#5 A5 D6 A5 F#5 A5 D6 C6|B5 E6 G6 E6 B5 E6 D6 B5|C6 B5 G5 E5 G5 B5 C6 -|A5 C6 E6 C6 A5 C6 E6 -|D#5 F#5 B5 F#5 D#5 F#5 A5 -' },
+      B: { r: [48, 50, 40, 47, 48, 50, 40, 47], q: 'MMmMMMmM', m: 'G5 G5 E5 G5 C6 B5 G5 E5|A5 A5 F#5 A5 D6 C6 A5 F#5|B5 B5 G5 B5 E6 D6 B5 G5|F#5 F#5 D#5 F#5 B5 A5 F#5 D#5|E6 D6 C6 B5 G5 B5 C6 E6|D6 C6 A5 F#5 A5 C6 D6 F#6|G6 F#6 E6 D6 B5 G5 B5 E6|D#6 - F#6 - B5 - - -' },
+      C: { r: [40, 48, 45, 47, 40, 48, 50, 47], q: 'mMmMmMMM', m: 'B5 - - G5 - - E5 -|C6 - - G5 - - E5 -|A5 - - E5 - - C5 -|F#5 - D#5 - F#5 - B5 -|G5 - B5 - E6 - B5 -|E6 - C6 - G5 - E5 -|F#5 - A5 - D6 - A5 -|F#5 - B5 - D#6 - F#6 -' } },
+    secs: [['A', 'b', 1, 1], ['A', 'b', 1, 1], ['B', 'b', 1, 1], ['C', 's', 0, 0], ['B', 'b', 1, 1], ['A', 'b', 1, 1]] }
+];
+const NOTE_BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const noteMidi = t => t === '-' ? null : (+t.slice(-1) + 1) * 12 + NOTE_BASE[t[0]] + (t[1] === '#' ? 1 : t[1] === 'b' ? -1 : 0);
+SONGS.forEach(sg => { Object.values(sg.mels).forEach(x => { x.n = x.m.split('|').map(bar => bar.split(' ').map(noteMidi)); }); sg.len = sg.secs.length * 64; sg.sec = Math.round(sg.len * sg.step); });
+const songForTier = t => Math.min(SONGS.length - 1, Math.floor((t - 1) / 2));
+const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+let bgmNoiseBuf = null, bgmGain = null, bgmTimer = 0, bgmNext = 0, bgmStep = 0;
+function bgmNote(f, t, d, type, vol) {
+  const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(vol, t + d * .7); g.gain.setValueAtTime(.0001, t + d);   // 逐段方波，不做漸變
+  o.connect(g); g.connect(bgmGain); o.start(t); o.stop(t + d + .02);
+}
+function bgmNoise(t, d, vol) {   // 短促雜訊當作小鈸
+  if (!bgmNoiseBuf) { bgmNoiseBuf = actx.createBuffer(1, actx.sampleRate * .1, actx.sampleRate); const ch = bgmNoiseBuf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1; }
+  const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = bgmNoiseBuf; g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(.0001, t + d);
+  src.connect(g); g.connect(bgmGain); src.start(t); src.stop(t + d + .01);
+}
+let bgmSong = -1, bgmPos = 0;   // 目前播第幾首、這首播到第幾拍
+function bgmSchedule() {
+  if (!actx) return;
+  while (bgmNext < actx.currentTime + .4) {
+    if (bgmSong < 0 || bgmPos >= SONGS[bgmSong].len) { bgmSong = songForTier(tierOf(cur)); bgmPos = 0; }   // 一首播完才依目前星級決定下一首：不會在關卡中途硬切
+    const sg = SONGS[bgmSong], sc = sg.secs[Math.floor(bgmPos / 64)], md = sg.mels[sc[0]], bar = Math.floor((bgmPos % 64) / 8), k = bgmPos % 8, st = sg.step;
+    const m = md.n[bar][k]; if (m) bgmNote(midi(m), bgmNext, st * .9, 'square', .5);
+    const root = md.r[bar], third = md.q[bar] === 'm' ? 3 : 4, bass = sc[1];
+    if (bass === 'a') { if (k % 2 === 0) bgmNote(midi(root + (k % 4 === 2 ? 7 : 0)), bgmNext, st * 1.8, 'triangle', .9); }
+    else if (bass === 'b') bgmNote(midi(root + (k % 2 ? 12 : 0)), bgmNext, st * .9, 'triangle', .9);
+    else if (k % 4 === 0) bgmNote(midi(root + (k ? 7 : 0)), bgmNext, st * 3.6, 'triangle', .8);
+    if (sc[2]) bgmNote(midi(root + 12 + [0, third, 7, 12, third + 12, 12, 7, third][k]), bgmNext, st * .6, 'square', .16);
+    if (sc[3] && k % 2) bgmNoise(bgmNext, .03, .22);
+    bgmNext += st; bgmPos++;
+  }
+}
+function bgmStart() {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (_) { return; }
+  if (!bgmGain) { bgmGain = actx.createGain(); bgmGain.gain.value = .045; bgmGain.connect(actx.destination); }
+  if (bgmTimer) return;
+  bgmNext = actx.currentTime + .1; bgmSong = -1; bgmTimer = setInterval(bgmSchedule, 100); bgmSchedule();
+}
+function bgmStop() { clearInterval(bgmTimer); bgmTimer = 0; }
+document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) { bgmStop(); } else if (sndMode === 1) bgmStart(); });   // 切到別的分頁就停，回來再接著放
 const sndBtn = document.getElementById('sndBtn');
-const syncSnd = () => { sndBtn.classList.toggle('off', !sndOn); sndBtn.setAttribute('aria-pressed', String(sndOn)); sndBtn.title = sndOn ? '音效：開（點一下關閉）' : '音效：關（點一下開啟）'; };
-sndBtn.onclick = () => { sndOn = !sndOn; try { localStorage.setItem('idiomPixel.sound', sndOn ? '1' : '0'); } catch (_) {} syncSnd(); if (sndOn) sfx('hint'); };
-syncSnd();
+const SND_TXT = ['音效：全關（點一下開啟音樂與音效）', '音樂＋音效：開（點一下改成只有音效）', '只有音效（點一下全部關閉）'];
+const syncSnd = () => { sndOn = sndMode > 0; sndBtn.classList.toggle('off', sndMode === 0); sndBtn.classList.toggle('sfxonly', sndMode === 2); sndBtn.setAttribute('aria-pressed', String(sndMode > 0)); sndBtn.title = SND_TXT[sndMode]; sndBtn.setAttribute('aria-label', SND_TXT[sndMode]); if (sndMode === 1) bgmStart(); else bgmStop(); };
+sndBtn.onclick = () => { sndMode = (sndMode + 1) % 3; try { localStorage.setItem('idiomPixel.sound', String(sndMode)); } catch (_) {} syncSnd(); if (sndMode) sfx('hint'); };
+// 瀏覽器規定要「使用者操作後」才能出聲：若上次是開啟狀態，重新整理後等第一次點擊／觸控再開始放音樂
+if (sndMode === 1) { const kick = () => { removeEventListener('pointerdown', kick, true); if (sndMode === 1) bgmStart(); }; addEventListener('pointerdown', kick, true); }
+sndMode === 1 ? (sndBtn.classList.remove('off'), sndBtn.title = SND_TXT[1]) : syncSnd();
+window.__bgm = { SONGS, song: () => bgmSong, pos: () => bgmPos };
 window.__birds = { spawn: birdSpawn, hint: () => hint, svg: birdSvg, BIRDS, giveHint: () => { hint = 1; updateBadge(); }, arm: () => { armed = true; updateBadge(); }, armed: () => armed, ring: () => hintTarget };
 window.__run = { makeRun, ALL, order: () => LEVELS, cur: () => cur };
 window.__idiom = { state: () => state, tiles: () => tiles, L: () => L, setLevel: i => { cur = i; build(); }, WORDS, place, take, startDrag, build };
