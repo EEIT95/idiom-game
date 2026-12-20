@@ -674,7 +674,7 @@ function celLoop(now) { const dt = Math.min((now - celLast) / 1000, .05); celLas
 function celHide() { celEl.classList.remove('on'); cancelAnimationFrame(celRaf); celParts = []; }
 function celShow() {
   const last = cur >= LEVELS.length - 1, tEnd = posOf(cur) === PER_TIER - 1, t = tierOf(cur);
-  document.getElementById('celSub').textContent = last ? `${LEVELS.length} 關全部完成！` : tEnd ? `${stars(t)} 全部通過！` : `${stars(t)} 第 ${posOf(cur) + 1} 關（${THEMES[cur % THEMES.length].name}）完成`;
+  document.getElementById('celSub').textContent = last ? `${LEVELS.length} 關全部完成！` : tEnd ? `${stars(t)} 全部通過！` : `${stars(t)} 第 ${posOf(cur) + 1} 關完成`;
   const nx = document.getElementById('celNext'); nx.textContent = last ? '再玩一次（換新順序）' : tEnd ? `挑戰 ${stars(t + 1)} ▶` : '下一關 ▶';
   nx.onclick = () => { celHide(); if (last) { LEVELS = makeRun(); cur = 0; } else cur++; build(); };
   document.getElementById('celStay').onclick = celHide;
@@ -769,13 +769,13 @@ document.getElementById('reset').onclick = build;
 document.getElementById('restart').onclick = () => { if (confirm('重新開局會清除目前的進度，回到 ★1 第 1 關，並重新排列各關順序。確定嗎？')) { LEVELS = makeRun(); cur = 0; build(); } };
 // ---------- 國樂風音樂與音效（預設靜音；右上角 ♪ 三段切換：全關／音樂＋音效／只有音效）----------
 // 全部用 Web Audio 現場合成，沒有音檔：撥弦（古箏、琵琶）＝Karplus-Strong 法，笛子＝正弦波加顫音與氣音，木魚與小鑼＝短促的衰減音
-let sndMode = 0, actx = null, busM = null, busS = null, noiseBuf = null;   // sndMode：0 全關（預設）／1 音樂＋音效／2 只有音效
+let sndMode = 0, actx = null, busM = null, busS = null, busComp = null, noiseBuf = null;   // sndMode：0 全關（預設）／1 音樂＋音效／2 只有音效
 try { sndMode = +localStorage.getItem('idiomPaper.sound') || 0; } catch (_) {}
 function audioInit() {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (_) { return false; }
   if (!busM) {
     const comp = actx.createDynamicsCompressor(); comp.connect(actx.destination);   // 壓縮器：多個音疊在一起也不會爆音
-    busM = actx.createGain(); busM.gain.value = .4; busM.connect(comp); busS = actx.createGain(); busS.gain.value = .8; busS.connect(comp);
+    busComp = comp; busS = actx.createGain(); busS.gain.value = .8; busS.connect(comp);
     noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate); const ch = noiseBuf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
   }
   return true;
@@ -792,23 +792,57 @@ function pluckBuf(m, decay) {   // Karplus-Strong：一小段雜訊在「延遲�
   const tail = 2400; for (let i = 0; i < len; i++) y[i] = y[i] / (pk || 1) * (i > len - tail ? (len - i) / tail : 1);
   pluckCache.set(key, b); return b;
 }
-function pluck(m, t, vol, bus, decay) {
+function pluck(m, t, vol, bus, decay, sl) {   // sl：滑音起點與目標音差幾個半音（負＝從下方滑上來、正＝從上方滑下來），約 0.14 秒滑到定位
   const sr = actx.sampleRate, f = midiHz(m), N = Math.max(2, Math.round(sr / f));
   const src = actx.createBufferSource(), g = actx.createGain(), lpf = actx.createBiquadFilter();
   src.buffer = pluckBuf(m, decay || .996); src.playbackRate.value = f / (sr / N);   // 延遲線長度只能是整數，音高會有微小偏差（高音尤其明顯，聽起來像金屬音）：用播放速度補回正確音高
+  if (sl) { const tt = Math.max(t, actx.currentTime), r0 = src.playbackRate.value; src.playbackRate.setValueAtTime(r0 * Math.pow(2, sl / 12), tt); src.playbackRate.linearRampToValueAtTime(r0, tt + .14); }
   lpf.type = 'lowpass'; lpf.frequency.value = Math.min(3000, Math.max(600, f * 4)); lpf.Q.value = .5;   // 低通濾波：削掉刺耳的高頻，聲音圓潤像木頭共鳴而不是金屬
   g.gain.value = vol * (m < 55 ? .55 : m > 80 ? .7 : .85);   // 低音與極高音聽起來特別響，依音高再壓一點
   src.connect(lpf); lpf.connect(g); g.connect(bus); src.start(Math.max(t, actx.currentTime));
 }
-function flute(m, t, d, vol) {   // 笛子：正弦波＋一點二倍頻，加慢慢出現的顫音與輕輕的氣聲
+function flute(m, t, d, vol, sl) {   // 笛子：正弦波＋一點二倍頻，加慢慢出現的顫音與輕輕的氣聲
   const f = midiHz(m), o = actx.createOscillator(), o2 = actx.createOscillator(), g = actx.createGain(), g2 = actx.createGain(), lfo = actx.createOscillator(), lg = actx.createGain();
   o.type = 'sine'; o2.type = 'triangle'; o.frequency.value = f; o2.frequency.value = f * 2; g2.gain.value = .12;
+  if (sl) { const k = Math.pow(2, sl / 12); o.frequency.setValueAtTime(f * k, t); o.frequency.exponentialRampToValueAtTime(f, t + Math.min(.12, d * .5)); o2.frequency.setValueAtTime(f * 2 * k, t); o2.frequency.exponentialRampToValueAtTime(f * 2, t + Math.min(.12, d * .5)); }
   lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * .007, t + Math.min(.5, d)); lfo.connect(lg); lg.connect(o.frequency);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .07); g.gain.setValueAtTime(vol, Math.max(t + .07, t + d - .12)); g.gain.linearRampToValueAtTime(0, t + d);
   o.connect(g); o2.connect(g2); g2.connect(g); g.connect(busM);
   const n = actx.createBufferSource(), nf = actx.createBiquadFilter(), ng = actx.createGain(); n.buffer = noiseBuf; nf.type = 'bandpass'; nf.frequency.value = f * 2.5; nf.Q.value = 2; ng.gain.setValueAtTime(vol * .35, t); ng.gain.linearRampToValueAtTime(0, t + d);
   n.connect(nf); nf.connect(ng); ng.connect(busM);
   [o, o2, lfo, n].forEach(x => { x.start(t); x.stop(t + d + .05); });
+}
+function erhu(m, t, d, vol, sl) {   // 二胡：鋸齒波（像拉弦的聲音）過濾掉刺耳高頻，加上慢慢變深的顫音、起音的弓毛雜音，與一點從下方帶上來的滑音
+  const f = midiHz(m), k = Math.pow(2, (sl || -1) / 12), o = actx.createOscillator(), o2 = actx.createOscillator(), g = actx.createGain(), g1 = actx.createGain(), g2 = actx.createGain(), lp = actx.createBiquadFilter(), pk = actx.createBiquadFilter(), lfo = actx.createOscillator(), lg = actx.createGain();
+  o.type = 'sawtooth'; o2.type = 'sine'; g1.gain.value = .22; g2.gain.value = .7;   // 鋸齒波比例降低、正弦波加多：少一點「沙沙」的電子感
+  [o, o2].forEach((x, n) => { const b = n ? f : f; x.frequency.setValueAtTime(b * k, t); x.frequency.exponentialRampToValueAtTime(b, t + Math.min(.09, d * .4)); });
+  lp.type = 'lowpass'; lp.frequency.value = Math.min(1700, f * 3.2); lp.Q.value = .5; pk.type = 'peaking'; pk.frequency.value = 1100; pk.gain.value = 3; pk.Q.value = .9;   // 共鳴峰：像二胡琴筒的音色
+  lfo.frequency.value = 5.6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * .01, t + Math.min(.5, d * .8)); lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .16); g.gain.setValueAtTime(vol, Math.max(t + .16, t + d - .14)); g.gain.linearRampToValueAtTime(0, t + d);
+  o.connect(g1); o2.connect(g2); g1.connect(lp); g2.connect(lp); lp.connect(pk); pk.connect(g); g.connect(busM);
+  const n = actx.createBufferSource(), nf = actx.createBiquadFilter(), ng = actx.createGain(); n.buffer = noiseBuf; nf.type = 'bandpass'; nf.frequency.value = 3200; nf.Q.value = 1.5; ng.gain.setValueAtTime(vol * .08, t); ng.gain.linearRampToValueAtTime(0, t + .15);
+  n.connect(nf); nf.connect(ng); ng.connect(busM);
+  [o, o2, lfo, n].forEach(x => { x.start(t); x.stop(t + d + .05); });
+}
+function yangqin(m, t, d, vol) {   // 揚琴：用竹槌敲打琴弦，聲音亮、衰減快；長音用「輪竹」反覆輕敲（一槌比一槌輕）
+  const f = midiHz(m), decay = m < 60 ? .7 : .4, hits = d > .45 ? Math.min(4, Math.floor(d / .2)) : 1;
+  for (let h = 0; h < hits; h++) {
+    const tt = t + h * .2, v = vol * Math.pow(.7, h);
+    [[1, 1], [1.006, .8], [2, .3]].forEach(([r, a]) => {   // 兩條略微不準的弦＋泛音：像揚琴一音多弦、閃閃的感覺
+      const o = actx.createOscillator(), g = actx.createGain(); o.type = r === 2 ? 'sine' : 'triangle'; o.frequency.value = f * r;
+      g.gain.setValueAtTime(0, tt); g.gain.linearRampToValueAtTime(v * a * .5, tt + .004); g.gain.exponentialRampToValueAtTime(.0001, tt + decay); o.connect(g); g.connect(busM); o.start(tt); o.stop(tt + decay + .05);
+    });
+    const n = actx.createBufferSource(), nf = actx.createBiquadFilter(), ng = actx.createGain(); n.buffer = noiseBuf; nf.type = 'highpass'; nf.frequency.value = 3500; ng.gain.setValueAtTime(v * .12, tt); ng.gain.exponentialRampToValueAtTime(.0001, tt + .03);
+    n.connect(nf); nf.connect(ng); ng.connect(busM); n.start(tt); n.stop(tt + .05);   // 槌子敲到弦的「嗒」一聲
+  }
+}
+function sheng(notes, t, d, vol) {   // 笙：多個音同時的長音墊底。鋸齒波過濾成圓潤的簧管聲，每個音疊兩個微微走音的聲部（有「合唱」的厚度）
+  notes.forEach(m => [-5, 5].forEach(cents => {
+    const f = midiHz(m) * Math.pow(2, cents / 1200), o = actx.createOscillator(), g = actx.createGain(), lp = actx.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = f; lp.type = 'lowpass'; lp.frequency.value = 800; lp.Q.value = .5;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .3); g.gain.setValueAtTime(vol, Math.max(t + .3, t + d - .35)); g.gain.linearRampToValueAtTime(0, t + d);
+    o.connect(lp); lp.connect(g); g.connect(busM); o.start(t); o.stop(t + d + .05);
+  }));
 }
 function wood(t, vol, bus) {   // 木魚：音高很快往下掉的短音
   const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(1100, t); o.frequency.exponentialRampToValueAtTime(520, t + .05);
@@ -842,50 +876,125 @@ const SONGS = [
       B: { r: [48, 43, 45, 40, 48, 43, 45, 43], q: 'MMmmMMmM', m: 'G4 _ C5 _ D5 _ C5 _|D5 _ E5 _ G5 _ _ _|A5 _ G5 _ E5 _ D5 E5|G5 _ E5 _ D5 _ _ _|C5 D5 E5 G5 E5 _ D5 _|D5 _ G5 _ A5 _ G5 E5|E5 _ D5 _ C5 _ A4 _|G4 _ A4 _ D5 _ _ _' },
       C: { r: [45, 40, 48, 43, 45, 40, 43, 43], q: 'mmMMmmMM', m: 'E5 _ _ _ _ _ - -|G5 _ _ _ E5 _ _ _|C5 _ _ _ D5 _ E5 _|D5 _ _ _ _ _ - -|A4 _ C5 _ E5 _ _ _|G5 _ E5 _ D5 _ _ _|D5 _ E5 _ G5 _ _ _|A5 _ G5 _ D5 _ _ _' },
       Af: { r: [48, 45, 40, 43, 48, 45, 43, 48], q: 'MmmMMmMM', m: 'G4 _ A4 _ C5 _ A4 _|E4 _ D4 _ C4 _ _ _|E4 _ G4 _ E4 D4 C4 D4|D4 _ G4 _ A4 _ _ _|C5 _ A4 G4 E4 _ G4 _|A4 _ G4 E4 D4 _ E4 _|D4 E4 G4 A4 G4 _ E4 D4|E4 _ G4 _ C4 _ _ _' } },
-    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
+    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0, -5], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
   { name: '夏嶺（商調式・D）', step: .28,
     mels: {
       A: { r: [50, 50, 40, 43, 45, 43, 40, 50], q: 'ssmsmsms', m: 'D4 _ E4 G4 A4 _ G4 E4|D4 _ E4 _ G4 _ _ _|E4 G4 A4 _ C5 _ A4 G4|G4 _ A4 _ G4 E4 D4 _|A4 _ C5 _ D5 _ C5 A4|G4 A4 G4 E4 D4 _ E4 _|E4 _ G4 _ A4 G4 E4 D4|D4 _ _ _ _ _ - -' },
       B: { r: [43, 45, 48, 50, 43, 45, 40, 50], q: 'smMssmms', m: 'D5 _ G5 _ A5 _ G5 _|E5 _ A5 _ G5 _ E5 D5|E5 G5 E5 D5 C5 _ D5 _|D5 _ E5 _ G5 _ _ _|A5 _ G5 E5 G5 _ A5 _|A5 _ G5 _ E5 _ D5 E5|G5 _ E5 _ D5 _ C5 _|D5 _ A4 _ D5 _ _ _' },
       C: { r: [40, 45, 48, 43, 40, 45, 43, 50], q: 'mmMsmmss', m: 'G4 _ _ _ E4 _ _ _|A4 _ _ _ C5 _ _ _|E5 _ _ _ D5 _ C5 _|D5 _ _ _ _ _ - -|E5 _ G5 _ A5 _ _ _|G5 _ E5 _ C5 _ A4 _|D5 _ E5 _ G5 _ _ _|A4 _ G4 _ E4 _ D4 _' },
       Af: { r: [50, 50, 40, 43, 45, 43, 40, 50], q: 'ssmsmsms', m: 'D5 _ A4 _ G4 _ E4 _|D4 _ E4 _ G4 _ _ _|E4 G4 A4 _ C5 _ A4 G4|G4 _ A4 _ G4 E4 D4 _|A4 _ C5 _ D5 _ C5 A4|G4 A4 G4 E4 D4 _ E4 _|E4 _ G4 _ A4 G4 E4 D4|D5 _ A4 _ D4 _ _ _' } },
-    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
+    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0, 2], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
   { name: '秋楓（角調式・E）', step: .28,
     mels: {
       A: { r: [40, 40, 43, 45, 48, 50, 45, 40], q: 'mmsmMsmm', m: 'D4 E4 _ _ A4 _ G4 _|E4 _ G4 E4 D4 _ _ _|A4 _ C5 _ A4 _ G4 _|G4 _ A4 _ E4 _ _ _|E4 G4 C5 _ A4 G4 E4 _|D4 _ E4 _ G4 _ A4 _|G4 _ E4 _ D4 _ C4 _|E4 _ _ _ _ _ - -' },
       B: { r: [48, 50, 40, 43, 48, 50, 45, 40], q: 'MsmsMsmm', m: 'E5 _ G5 _ A5 _ G5 E5|A5 _ G5 _ E5 _ D5 _|E5 _ G5 _ E5 D5 E5 _|G5 _ A5 _ G5 _ _ _|E5 G5 A5 G5 E5 _ C5 _|D5 _ E5 _ G5 _ E5 D5|C5 _ E5 _ D5 _ C5 A4|E5 _ _ _ G4 _ E4 _' },
       C: { r: [45, 43, 40, 50, 45, 48, 50, 40], q: 'msmsmMsm', m: 'A4 _ _ _ E5 _ _ _|D5 _ _ _ G4 _ - -|G4 _ A4 _ E4 _ _ _|A4 _ G4 _ D4 _ _ _|C5 _ E5 _ A5 _ _ _|G5 _ E5 _ C5 _ _ _|D5 _ A4 _ G4 _ A4 _|E4 _ G4 _ A4 _ _ _' },
       Af: { r: [40, 40, 43, 45, 48, 50, 45, 40], q: 'mmsmMsmm', m: 'D5 E5 _ _ A5 _ G5 _|E4 _ G4 E4 D4 _ _ _|A4 _ C5 _ A4 _ G4 _|G4 _ A4 _ E4 _ _ _|E4 G4 C5 _ A4 G4 E4 _|D4 _ E4 _ G4 _ A4 _|G4 _ E4 _ D4 _ C4 _|A4 _ G4 _ E4 _ _ _' } },
-    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0], ['C', 's', 0, 0, 'p', 0], ['Af', 'a', 1, 1, 'f', 1]] },
+    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0, -7], ['C', 's', 0, 0, 'p', 0], ['Af', 'a', 1, 1, 'f', 1]] },
   { name: '冬雪（徵調式・G）', step: .27,
     mels: {
       A: { r: [43, 48, 50, 43, 40, 45, 50, 43], q: 'sMssmmss', m: 'G4 _ A4 _ C5 _ D5 _|E5 _ D5 _ C5 _ A4 _|G4 _ A4 G4 E4 _ D4 _|G4 _ _ _ D4 _ G4 _|A4 _ C5 _ E5 _ D5 C5|A4 _ G4 _ E4 _ G4 A4|C5 _ A4 _ G4 _ D4 _|G4 _ _ _ _ _ - -' },
       B: { r: [48, 50, 40, 43, 48, 50, 45, 43], q: 'MsmsMsms', m: 'G5 _ E5 _ C5 _ E5 G5|A5 _ G5 _ D5 _ G5 _|E5 _ G5 _ A5 _ G5 E5|D5 _ G5 _ D5 _ _ _|C5 E5 G5 A5 G5 _ E5 _|D5 _ G5 _ A5 _ G5 D5|E5 _ C5 _ A4 _ C5 E5|D5 _ G4 _ _ _ - -' },
       C: { r: [40, 45, 48, 50, 40, 45, 50, 43], q: 'mmMsmmss', m: 'E5 _ _ _ D5 _ _ _|C5 _ _ _ A4 _ _ _|G4 _ C5 _ E5 _ _ _|D5 _ _ _ A4 _ G4 _|G4 _ A4 _ E5 _ _ _|D5 _ C5 _ A4 _ _ _|A4 _ D5 _ G5 _ A5 _|G5 _ D5 _ G4 _ _ _' },
       Af: { r: [43, 48, 50, 43, 40, 45, 50, 43], q: 'sMssmmss', m: 'D5 _ G5 _ A5 _ G5 _|E5 _ D5 _ C5 _ A4 _|G4 _ A4 G4 E4 _ D4 _|G4 _ _ _ D4 _ G4 _|A4 _ C5 _ E5 _ D5 C5|A4 _ G4 _ E4 _ G4 A4|C5 _ A4 _ G4 _ D4 _|G4 _ D4 _ G4 _ _ _' } },
-    secs: [['A', 'a', 0, 1, 'p', 0], ['B', 'a', 1, 1, 'f', 0], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
+    secs: [['A', 'a', 0, 1, 'p', 0], ['B', 'a', 1, 1, 'f', 0, 2], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] },
   { name: '夜月（羽調式・A）', step: .27,
     mels: {
       A: { r: [45, 45, 48, 43, 45, 40, 50, 45], q: 'mmMsmmsm', m: 'A4 _ C5 E5 D5 _ C5 A4|C5 _ A4 _ G4 A4 C5 _|E5 _ G5 E5 C5 _ D5 E5|D5 _ G4 A4 D5 _ _ _|E5 _ D5 C5 A4 C5 D5 E5|G5 _ E5 _ D5 C5 A4 _|G4 A4 D5 _ C5 A4 G4 _|A4 _ _ _ _ _ - -' },
       B: { r: [45, 48, 43, 40, 45, 48, 50, 45], q: 'mMsmmMsm', m: 'A5 _ G5 E5 G5 _ A5 _|G5 _ E5 C5 E5 _ G5 _|D5 _ G5 A5 G5 _ E5 D5|E5 G5 E5 D5 E5 _ G5 _|A5 _ G5 E5 C5 E5 G5 A5|G5 E5 C5 E5 G5 _ E5 _|D5 _ E5 G5 A5 _ G5 D5|A5 _ E5 _ A4 _ _ _' },
       C: { r: [45, 40, 43, 50, 45, 48, 40, 50], q: 'mmssmMms', m: 'E5 _ _ _ _ _ - -|G5 _ _ _ E5 _ _ _|D5 _ _ _ G4 _ A4 _|A4 _ D5 _ _ _ - -|C5 _ E5 _ A5 _ _ _|G5 _ E5 _ C5 _ G4 _|E5 _ D5 _ C5 _ A4 _|G4 _ A4 _ D5 _ E5 _' },
       Af: { r: [45, 45, 48, 43, 45, 40, 50, 45], q: 'mmMsmmsm', m: 'A4 _ C5 E5 A5 _ G5 _|C5 _ A4 _ G4 A4 C5 _|E5 _ G5 E5 C5 _ D5 E5|D5 _ G4 A4 D5 _ _ _|E5 _ D5 C5 A4 C5 D5 E5|G5 _ E5 _ D5 C5 A4 _|G4 A4 D5 _ C5 A4 G4 _|A4 _ E4 _ A4 _ _ _' } },
-    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] }
+    secs: [['A', 'a', 0, 0, 'p', 0], ['B', 'a', 1, 1, 'f', 0, -5], ['C', 's', 0, 0, 'f', 0], ['Af', 'a', 1, 1, 'p', 1]] }
 ];
-function parseBar(str) { const ev = Array(8).fill(null); let last = null; str.split(' ').forEach((x, k) => { if (x === '_') { if (last) last.d++; } else if (x === '-') last = null; else ev[k] = last = { m: noteMidi(x), d: 1 }; }); return ev; }
+function parseBar(str) { const ev = Array(8).fill(null); let last = null; str.split(' ').forEach((x, k) => { if (x === '_') { if (last) last.d++; } else if (x === '-') last = null; else ev[k] = last = { m: noteMidi(x), d: 1 }; }); ev.forEach(e => { if (e && e.d >= 4) e.g = 1; }); return ev; }   // g：滑音旗標（1＝從下方滑上、2＝從上方滑下）；手寫曲的長音（4 拍以上）自動帶一個上滑
 SONGS.forEach(sg => { Object.values(sg.mels).forEach(x => { x.n = x.m.split('|').map(parseBar); }); sg.len = sg.secs.length * 64; });
-const songForTier = t => Math.min(SONGS.length - 1, Math.floor((t - 1) / 2));
-let bgmTimer = 0, bgmNext = 0, bgmSong = -1, bgmPos = 0;
+// ===== 自動作曲：每一關（依關卡位置 0～199）用編號當亂數種子，產生專屬的一首；同一關永遠是同一首 =====
+// 位置 0、40、80、120、160（每兩個星級的第一關）改播上面手寫的 5 首，其餘由程式作曲。
+const COLL = [0, 2, 4, 7, 9];   // 五聲音階的 5 個音（C D E G A）。宮商角徵羽＝以其中不同的音當主音
+const MODE_NAMES = ['宮調式', '商調式', '角調式', '徵調式', '羽調式'];
+const QOF = { 0: 'M', 2: 's', 4: 'm', 7: 's', 9: 'm' };   // 各根音的和弦性質（大／掛留／小）
+const PS = []; for (let m = 55; m <= 86; m++) if (COLL.includes(m % 12)) PS.push(m);   // 可用的旋律音高清單；下面都用「第幾個音」（音階級數）來走，不會走出音階
+const idxOf = m => { let bi = 0; PS.forEach((x, i) => { if (Math.abs(x - m) < Math.abs(PS[bi] - m)) bi = i; }); return bi; };
+const PROGS = [[0, 0, 2, 3, 0, 0, 3, 0], [0, 3, 2, 3, 0, 3, 4, 0], [0, 2, 3, 4, 0, 2, 4, 0], [0, 4, 3, 2, 0, 4, 3, 0], [0, 0, 2, 2, 3, 3, 4, 0], [0, 3, 4, 3, 0, 2, 3, 0], [0, 2, 0, 3, 0, 2, 4, 0], [0, 4, 0, 3, 2, 3, 4, 0]];   // 和弦走向（音階級數）
+const RH_A = [[2, 2, 2, 2], [2, 2, 1, 1, 2], [3, 1, 2, 2], [2, 1, 1, 2, 2], [4, 2, 2], [2, 2, 4], [1, 1, 2, 2, 2], [2, 1, 1, 4], [3, 1, 4], [2, 2, 2, 1, 1]];   // 一小節 8 拍的節奏型（數字＝音長，加起來是 8）
+const RH_B = [[1, 1, 2, 1, 1, 2], [2, 1, 1, 2, 1, 1], [1, 1, 1, 1, 2, 2], [2, 2, 1, 1, 1, 1], [1, 1, 2, 2, 1, 1], [2, 1, 1, 1, 1, 2], [2, 2, 2, 2], [3, 1, 2, 2]];
+const RH_C = [[4, 4], [6, 2], [2, 6], [4, 2, 2], [2, 2, 4], [8]];
+function mkRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function wpick(R, items, w) { let t = R() * w.reduce((x, y) => x + y, 0); for (let i = 0; i < w.length; i++) { t -= w[i]; if (t <= 0) return items[i]; } return items[items.length - 1]; }
+function genMelody(R, kind, rootPcs, qs, loM, hiM, tonicPc) {
+  const lo = idxOf(loM), hi = idxOf(hiM), mid = (lo + hi) >> 1;
+  const clamp = i => { while (i > hi) i -= 2; while (i < lo) i += 2; return Math.max(lo, Math.min(hi, i)); };
+  const pcsOf = bar => { const th = qs[bar] === 'm' ? 3 : qs[bar] === 's' ? 5 : 4; return [rootPcs[bar], (rootPcs[bar] + 7) % 12, (rootPcs[bar] + th) % 12].filter(x => COLL.includes(x)); };
+  const snap = (i, bar) => { const ch = pcsOf(bar); let best = i, bd = 99; for (let j = Math.max(lo, i - 2); j <= Math.min(hi, i + 2); j++) if (ch.includes(PS[j] % 12) && Math.abs(j - i) < bd) { bd = Math.abs(j - i); best = j; } return best; };   // 強拍的音拉到和弦音上，聽起來才會合和聲
+  const tonicNear = i => { let best = -1; for (let j = lo; j <= hi; j++) if (PS[j] % 12 === tonicPc && (best < 0 || Math.abs(j - i) < Math.abs(best - i))) best = j; return best < 0 ? i : best; };   // 離 i 最近的主音
+  const pickPat = () => { const pool = kind === 'C' ? RH_C : kind === 'B' ? (R() < .7 ? RH_B : RH_A) : RH_A; return pool[Math.floor(R() * pool.length)]; };
+  const stepOf = i => wpick(R, [-3, -2, -1, 1, 2, 3], [1, 3, 5, 5, 3, 1].map((w, n) => (i > mid) === (n < 3) ? w * 1.7 : w));   // 以小步為主，偏向往中間拉回，避免一路爬到頂
+  const walk = (bars, i0) => {   // 產生連續幾小節的音符：[{s 起點拍, d 長度, i 音階級數 或 null=休止}]
+    const out = []; let i = i0, first = true;
+    bars.forEach(([bar, rh]) => { let s = bar * 8; rh.forEach(d => {
+      if (!first) i = clamp(i + stepOf(i)); first = false;
+      const strong = s % 8 === 0 || s % 8 === 4; if (strong) i = snap(i, bar);
+      out.push({ s, d, i: (kind === 'C' && out.length && R() < .22) ? null : i }); s += d; }); });
+    return out;
+  };
+  const startI = tonicNear(mid + (R() < .5 ? -1 : 1));
+  const rh1 = [pickPat(), pickPat()];
+  const p1 = walk([[0, rh1[0]], [1, rh1[1]]], startI);
+  const lastI = p => { for (let k = p.length - 1; k >= 0; k--) if (p[k].i != null) return p[k].i; return mid; };
+  const cand = [-3, -2, -1, 1, 2, 3].sort((a, b) => Math.abs(lastI(p1) - clamp(p1[0].i + a)) - Math.abs(lastI(p1) - clamp(p1[0].i + b)));
+  const shift = wpick(R, cand.slice(0, 2), [3, 1]);   // 第二句＝第一句整個移高或移低幾級（挑接得最順的幾種之一），再把強拍拉回當小節的和弦音
+  const p2 = p1.map(n => { const bar = (n.s + 16) >> 3; let i = n.i == null ? null : clamp(n.i + shift); if (i != null && ((n.s + 16) % 8 === 0 || (n.s + 16) % 8 === 4)) i = snap(i, bar); return { s: n.s + 16, d: n.d, i }; });
+  const rh3 = R() < .5 ? rh1 : [pickPat(), pickPat()];
+  const p3 = walk([[4, rh3[0]], [5, rh3[1]]], snap(clamp(lastI(p2) + (R() < .5 ? 2 : -2)), 4));
+  const p4 = walk([[6, pickPat()]], clamp(lastI(p3)));
+  const fin = [{ s: 56, d: kind === 'B' ? 4 : 6, i: tonicNear(lastI(p4)) }];   // 最後一小節：落在主音上的長音，收住
+  const notes = [].concat(p1, p2, p3, p4, fin);
+  return notes;
+}
+function notesToBars(notes) { const bars = Array.from({ length: 8 }, () => Array(8).fill(null)); notes.forEach(e => { if (e.i != null) bars[e.s >> 3][e.s & 7] = { m: PS[e.i], d: e.d, g: e.d >= 4 ? 1 : e.d >= 2 && (e.s * 7 + e.i * 13) % 9 === 0 ? 1 : e.d >= 2 && (e.s + e.i) % 13 === 0 ? 2 : 0 }; }); return bars; }   // 滑音依位置與音高決定，同一首每次都一樣
+function genSong(pos) {
+  const tier = tierOf(pos), mi = Math.floor((tier - 1) / 2), R = mkRng(pos * 2654435761 + 977), tonic = COLL[mi];
+  const SC = COLL.slice(mi).concat(COLL.slice(0, mi));   // 以主音起頭排好的五個音：級數 0～4
+  const rootMidi = pc => { let m = 40; while (m % 12 !== pc) m++; return m; };
+  const mkProg = prev => { let pr; do { pr = PROGS[Math.floor(R() * PROGS.length)]; } while (pr === prev); return pr; };
+  const progA = mkProg(null), progB = mkProg(progA), progC = mkProg(progB);
+  const sec = (prog, kind, lo, hi) => { const pcs = prog.map(d => SC[d]), qs = prog.map(d => QOF[SC[d]]).join(''); const notes = genMelody(R, kind, pcs, qs, lo, hi, tonic); return { r: pcs.map(rootMidi), q: qs, notes, n: notesToBars(notes) }; };
+  const A = sec(progA, 'A', 60, 74), B = sec(progB, 'B', 67, 83), C = sec(progC, 'C', 62, 79);
+  const Af = { r: A.r, q: A.q, notes: A.notes.map(n => (n.s < 16 && n.i != null && n.i + 5 <= idxOf(79)) ? { ...n, i: n.i + 5 } : n) };   // 收尾段＝主題的前兩小節移高一個八度，其餘照舊
+  Af.n = notesToBars(Af.notes);
+  const bMax = Math.max(...B.notes.filter(n => n.i != null).map(n => PS[n.i])), bMin = Math.min(...B.notes.filter(n => n.i != null).map(n => PS[n.i]));
+  let modB = 0; if (R() < .8) { const c = [-5, -7, 2].filter(x => bMax + x <= 88 && bMin + x >= 52); if (c.length) modB = wpick(R, c, c.map(x => x === -5 ? 4 : x === -7 ? 3 : 3)); }   // 80% 的曲子副歌轉調：升五度(-5)、升四度(-7)或升一個全音(+2)
+  const lead = w => wpick(R, ['p', 'f', 'e', 'y'], w);   // 主奏樂器：p 撥弦（古箏）／f 笛／e 二胡／y 揚琴
+  const pad = pr => R() < pr ? 1 : 0;   // 是否加笙墊底
+  const secs = [['A', 'a', R() < .3 ? 1 : 0, R() < .2 ? 1 : 0, lead([45, 20, 15, 20]), 0, 0, pad(.1)], ['B', 'a', 1, 1, lead([15, 40, 30, 15]), 0, modB, pad(.3)], ['C', 's', 0, 0, lead([20, 35, 45, 0]), 0, 0, pad(.35)], ['Af', 'a', 1, 1, lead([40, 20, 15, 25]), 1, 0, pad(.2)]];
+  if (R() < .3) secs.splice(2, 1);   // 少數曲子拿掉橋段，比較短、比較緊湊
+  const step = +(.30 - tier * .0035 + (R() - .5) * .02).toFixed(3);
+  return { name: MODE_NAMES[mi] + '・第 ' + (pos + 1) + ' 關', step, mels: { A, B, C, Af }, secs, len: secs.length * 64, gen: true };
+}
+const songCache = new Map();
+function songFor(pos) { if (pos % 40 === 0 && SONGS[pos / 40]) return SONGS[pos / 40]; if (!songCache.has(pos)) songCache.set(pos, genSong(pos)); return songCache.get(pos); }
+
+let bgmTimer = 0, bgmNext = 0, bgmCur = null, bgmPos = 0, bgmLevel = -1, bgmAud = false;
+function newBus() {   // 每首曲子各用一條獨立的音量線：舊的淡出、新的淡入，換曲不會突然斷掉
+  const now = actx.currentTime;
+  if (busM) { const old = busM; old.gain.cancelScheduledValues(now); old.gain.setValueAtTime(old.gain.value, now); old.gain.linearRampToValueAtTime(0, now + .7); setTimeout(() => { try { old.disconnect(); } catch (_) {} }, 4000); }
+  busM = actx.createGain(); busM.gain.setValueAtTime(0, now); busM.gain.linearRampToValueAtTime(.4, now + .9); busM.connect(busComp);
+}
 function bgmSchedule() {
-  if (!actx) return;
+  if (!actx || !bgmCur) return;
   while (bgmNext < actx.currentTime + .5) {
-    if (bgmSong < 0 || bgmPos >= SONGS[bgmSong].len) { bgmSong = songForTier(tierOf(cur)); bgmPos = 0; }   // 一首播完才依目前星級決定下一首：不會在解題中途硬切
-    const sg = SONGS[bgmSong], si = Math.floor(bgmPos / 64), sc = sg.secs[si], md = sg.mels[sc[0]], bar = Math.floor((bgmPos % 64) / 8), k = bgmPos % 8, st = sg.step, t = bgmNext;
-    const ev = md.n[bar][k], root = md.r[bar], third = md.q[bar] === 'm' ? 3 : md.q[bar] === 's' ? 5 : 4;   // m 小三度／s 掛留四度（五聲音階裡沒有大三度的和弦就用它）／其餘大三度
+    if (bgmPos >= bgmCur.len) bgmPos = 0;   // 同一關裡這首曲子播完就從頭循環，直到換關才換曲
+    const sg = bgmCur, si = Math.floor(bgmPos / 64), sc = sg.secs[si], md = sg.mels[sc[0]], bar = Math.floor((bgmPos % 64) / 8), k = bgmPos % 8, st = sg.step, t = bgmNext;
+    const sh = sc[6] || 0, ev = md.n[bar][k], third = md.q[bar] === 'm' ? 3 : md.q[bar] === 's' ? 5 : 4;   // m 小三度／s 掛留四度／其餘大三度
+    let root = md.r[bar] + sh; if (root < 38) root += 12; else if (root > 52) root -= 12;   // 副歌轉調：旋律與低音一起移到新調；低音保持在好聽的音域
     if (ev) {
-      if (sc[4] === 'f') flute(ev.m, t, ev.d * st * .97, .2);
-      else { if (sc[5] && ev.d >= 2 && PENTA.includes(((ev.m - 2) % 12 + 12) % 12)) pluck(ev.m - 2, t - .07, .16, busM); pluck(ev.m, t, .38, busM); }   // 裝飾音：主音前面輕輕帶一個下方的音
+      const sl = ev.g === 1 ? -2 : ev.g === 2 ? 2 : 0, em = ev.m + sh;
+      if (sc[4] === 'f') flute(em, t, ev.d * st * .97, .2, sl);
+      else if (sc[4] === 'e') erhu(em, t, ev.d * st * .97, .18, sl);
+      else if (sc[4] === 'y') yangqin(em, t, ev.d * st * .97, .15);
+      else { if (sc[5] && ev.d >= 2 && PENTA.includes((((ev.m - 2) % 12) + 12) % 12)) pluck(em - 2, t - .07, .16, busM); pluck(em, t, .38, busM, undefined, sl); }   // 裝飾音：主音前面輕輕帶一個下方的音
     }
+    if (sc[7] && k === 0) sheng([root + 12, root + 19], t, st * 7.7, .016);   // 笙：每小節換一次和弦，墊在底下
     if (sc[1] === 'a') { if (k === 0) pluck(root, t, .5, busM, .996); else if (k === 4) pluck(root + 7, t, .32, busM, .996); } else if (k === 0) pluck(root, t, .45, busM, .997);
     if (sc[2] && k % 2 === 0) pluck(root + 12 + [0, 7, 12, third + 12][k / 2], t, .17, busM);
     if (sc[3] && (k === 0 || k === 4)) wood(t, k ? .18 : .3, busM);
@@ -893,20 +1002,42 @@ function bgmSchedule() {
     bgmNext += st; bgmPos++;
   }
 }
-function bgmStart() { if (!audioInit() || bgmTimer) return; bgmNext = actx.currentTime + .15; bgmSong = -1; bgmTimer = setInterval(bgmSchedule, 100); bgmSchedule(); }
-function bgmStop() { clearInterval(bgmTimer); bgmTimer = 0; }
+function bgmBegin(song) { bgmCur = song; bgmPos = 0; bgmNext = actx.currentTime + .2; }
+function bgmStart() { if (!audioInit() || bgmTimer) return; newBus(); bgmLevel = cur; bgmAud = false; bgmBegin(songFor(cur)); bgmTimer = setInterval(bgmSchedule, 100); bgmSchedule(); }
+function bgmStop() { clearInterval(bgmTimer); bgmTimer = 0; bgmCur = null; bgmAud = false; if (actx && busM) { const old = busM, now = actx.currentTime; old.gain.cancelScheduledValues(now); old.gain.setValueAtTime(old.gain.value, now); old.gain.linearRampToValueAtTime(0, now + .4); setTimeout(() => { try { old.disconnect(); } catch (_) {} }, 3500); busM = null; } }
+function bgmSwitch() { if (!bgmTimer || !actx || bgmAud || cur === bgmLevel) return; bgmLevel = cur; newBus(); bgmBegin(songFor(cur)); }   // 換關：舊曲淡出、新曲淡入
+function bgmAudition(level) {   // 試聽用（只在測試模式的面板出現）：直接播指定關卡的自動作曲，不受目前關卡與音樂開關影響
+  if (!audioInit()) return; if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = 0; }
+  newBus(); bgmAud = true; bgmBegin(genSong(level)); bgmTimer = setInterval(bgmSchedule, 100); bgmSchedule(); return bgmCur;
+}
 document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) bgmStop(); else if (sndMode === 1) bgmStart(); });   // 切到別的分頁就停，回來再接著放
 { const _place = place; place = (k, t) => { _place(k, t); sfx('place'); };   // 用「包一層」掛上音效，不動原本的函式
   const _rl = refreshLines; refreshLines = () => { const ok0 = document.querySelectorAll('.line.ok').length, bad0 = document.querySelectorAll('.cell.bad').length; _rl(); if (document.querySelectorAll('.line.ok').length > ok0) sfx('ok'); else if (document.querySelectorAll('.cell.bad').length > bad0) sfx('bad'); };
   const _cs = celShow; celShow = () => { _cs(); sfx('win'); };
   const _toast = toast; toast = m => { _toast(m); if (/獲得一次提示/.test(m)) sfx('hint'); }; }
+{ const _build = build; build = () => { _build(); bgmSwitch(); }; }   // 每次進入新的一關就換曲；「重來」同一關不會換
 const sndBtn = document.getElementById('sndBtn');
 const SND_TXT = ['音效：全關（點一下開啟音樂與音效）', '音樂＋音效：開（點一下改成只有音效）', '只有音效（點一下全部關閉）'];
 const syncSnd = () => { sndBtn.classList.toggle('off', sndMode === 0); sndBtn.classList.toggle('sfxonly', sndMode === 2); sndBtn.setAttribute('aria-pressed', String(sndMode > 0)); sndBtn.title = SND_TXT[sndMode]; sndBtn.setAttribute('aria-label', SND_TXT[sndMode]); if (sndMode === 1) bgmStart(); else bgmStop(); };
 sndBtn.onclick = () => { sndMode = (sndMode + 1) % 3; try { localStorage.setItem('idiomPaper.sound', String(sndMode)); } catch (_) {} syncSnd(); if (sndMode) sfx('hint'); };
 // 瀏覽器規定要「使用者操作後」才能出聲：上次若是開啟狀態，重新整理後等第一次點擊／觸控才開始放音樂
 if (sndMode === 1) { sndBtn.title = SND_TXT[1]; const kick = () => { removeEventListener('pointerdown', kick, true); if (sndMode === 1) bgmStart(); }; addEventListener('pointerdown', kick, true); } else syncSnd();
-window.__bgm = { SONGS, song: () => bgmSong, pos: () => bgmPos, mode: () => sndMode };
+window.__bgm = { SONGS, genSong, songFor, audition: bgmAudition, song: () => bgmCur, pos: () => bgmPos, mode: () => sndMode, level: () => bgmLevel };
+if (TEST_MODE) {   // 測試面板：試聽 10 首自動作曲樣本（各星級各一首）。上線版 TEST_MODE=false 不會出現
+  const pn = document.createElement('div'); pn.id = 'bgmTest';
+  pn.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:90;background:#fff9ea;border:2px solid #8c5a2b;border-radius:8px;padding:6px 8px;font:12px/1.5 "Microsoft JhengHei",sans-serif;max-width:360px;color:#2b2118';
+  pn.innerHTML = '<b>BGM 試聽（自動作曲樣本）</b><br><span id="bgmTestInfo">按下面的按鈕</span><br>';
+  for (let t = 1; t <= TIER_N; t++) { const b = document.createElement('button'); b.textContent = '★' + t; b.style.margin = '2px'; b.onclick = () => { const lv = (t - 1) * PER_TIER + 5, sg = bgmAudition(lv); if (sg) document.getElementById('bgmTestInfo').textContent = '★' + t + '　' + sg.name + '　速度 ' + sg.step + '　' + sg.secs.map(x => x[0] + '[' + ({ p: '箏', f: '笛', e: '胡', y: '揚' }[x[4]]) + (x[7] ? '+笙' : '') + (x[6] ? ' ' + ({ '-5': '升五度', '-7': '升四度', '2': '升全音' }[x[6]] || x[6]) : '') + ']').join('→') + '　約 ' + Math.round(sg.len * sg.step) + ' 秒'; }; pn.appendChild(b); }
+  const demo = (kind) => {   // 單獨試聽新樂器：同一段短旋律，只用該樂器（笙＝一串和弦）
+    if (!audioInit()) return; bgmStop(); newBus(); const t = actx.currentTime + .15, mel = [64, 67, 69, 67, 64, 62, 60], st = .42;
+    if (kind === 'sheng') [[48, 55, 52], [45, 52, 48], [43, 50, 55], [48, 55, 52]].forEach((c, i) => sheng(c.slice(0, 2).map(x => x + 12), t + i * 2.2, 2.2, .016));
+    else mel.forEach((m, i) => { const d = i === mel.length - 1 ? st * 4 : st; if (kind === 'erhu') erhu(m, t + i * st, d * .97, .18, i === 2 ? -2 : 0); else yangqin(m, t + i * st, d * .97, .15); });
+    document.getElementById('bgmTestInfo').textContent = { erhu: '二胡單獨試聽', yangqin: '揚琴單獨試聽', sheng: '笙單獨試聽（四個和弦）' }[kind];
+  };
+  [['二胡', 'erhu'], ['揚琴', 'yangqin'], ['笙', 'sheng']].forEach(([n, k]) => { const b = document.createElement('button'); b.textContent = n; b.style.cssText = 'margin:2px;background:#ffe9a8'; b.onclick = () => demo(k); pn.appendChild(b); });
+  const sb = document.createElement('button'); sb.textContent = '停'; sb.style.margin = '2px'; sb.onclick = () => { bgmStop(); document.getElementById('bgmTestInfo').textContent = '已停止'; }; pn.appendChild(sb);
+  document.body.appendChild(pn);
+}
 window.__birds = { spawn: birdSpawn, hint: () => hint, svg: birdSvg, BIRDS, giveHint: () => { hint = 1; updateBadge(); }, arm: () => { armed = true; updateBadge(); }, armed: () => armed, ring: () => hintTarget };
 window.__run = { makeRun, ALL, order: () => LEVELS, cur: () => cur };
 window.__idiom = { state: () => state, tiles: () => tiles, L: () => L, setLevel: i => { cur = i; build(); }, WORDS, place, take, startDrag, build };
