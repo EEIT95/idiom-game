@@ -307,6 +307,26 @@ function makeRun() {
   return run;
 }
 let LEVELS = makeRun(), cur = 0, L = LEVELS[0];
+// ---------- 存檔（localStorage）：記住本輪關卡順序、目前進度與提示。以「關」為單位，關卡中途的填字不存 ----------
+const SAVE_KEY = 'idiomGame.save.v1';
+let savePos = 0, saveReady = false;   // saveReady：啟動時先讀檔、讀完才允許寫入，避免初始畫面把舊存檔蓋掉
+const lvId = l => l.tier + '-' + l.idx;
+const dataVer = () => { let h = 0; const t = ALL.map(l => lvId(l) + l.lines[0].word).join('|'); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return ALL.length + ':' + h; };   // 題庫改版後舊存檔自動作廢
+function saveProgress(pos) {
+  if (pos !== undefined) savePos = pos;
+  if (!saveReady) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ v: dataVer(), order: LEVELS.map(lvId), cur: savePos, hint: (typeof hint === 'number' && hint > 0) ? 1 : 0 })); } catch (_) {}   // 無痕模式等無法儲存時就略過
+}
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (_) {} }
+function loadSave() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (!d || d.v !== dataVer() || !Array.isArray(d.order) || d.order.length !== ALL.length) return null;
+    const map = new Map(ALL.map(l => [lvId(l), l])), run = d.order.map(id => map.get(id));
+    if (run.some(x => !x) || new Set(run).size !== run.length || !(d.cur >= 0 && d.cur < run.length)) return null;
+    LEVELS = run; cur = d.cur | 0; return { hint: d.hint ? 1 : 0 };
+  } catch (_) { return null; }
+}
 const tierOf = i => Math.floor(i / PER_TIER) + 1, posOf = i => i % PER_TIER;
 const COLORS = ['#d1493f', '#2f78b5', '#8a4fa8', '#e08a1e', '#1e9275', '#76808a', '#c4568f', '#8f7a14', '#8a5230', '#2bb3c8'];   // 第 7～10 條線：玫紅、赭黃、咖啡、湖水藍（第 4、5 關有 8、10 條線）
 const ARROW = { LR: '→', RL: '←', TB: '↓', BT: '↑', DR: '↘', DL: '↙', UL: '↖', UR: '↗' };
@@ -404,7 +424,7 @@ addEventListener('resize', fit);
 
 function build() {
   if (typeof celHide === 'function' && typeof celEl !== 'undefined') celHide();   // 換關或重來時關掉慶祝畫面
-  L = LEVELS[cur];
+  L = LEVELS[cur]; saveProgress(cur);
   document.getElementById('sub').textContent = `${stars(tierOf(cur))} ${TIER_NAMES[tierOf(cur) - 1]}　第 ${posOf(cur) + 1} / ${PER_TIER} 關（${THEMES[cur % THEMES.length].name}） ・ 每條彩色線（依箭頭方向讀）都要連成一個成語，交叉的字兩邊共用`;
   renderNav(false);
   // 只顯示有用到的範圍，不浪費空白列／欄
@@ -602,7 +622,7 @@ function refreshLines() {
   });
   document.getElementById('msg').textContent = allOk ? (cur < LEVELS.length - 1 ? '🎉 過關！可以挑戰下一關' : '🎉 全部關卡完成！') : '';
   if (hintTarget && (hintTarget.classList.contains('gone') || hintTarget.classList.contains('cell') || !hintTarget.isConnected)) clearHintRing();   // 字牌被用掉、或是標在格子上的提示，下一次更新就收起光圈
-  if (allOk && !celWon) { celWon = true; clearTimeout(celTimer); celTimer = setTimeout(celShow, 450); }   // 剛過關：稍等一下再放慶祝畫面
+  if (allOk && !celWon) { celWon = true; clearTimeout(celTimer); celTimer = setTimeout(celShow, 450); if (cur < LEVELS.length - 1) saveProgress(cur + 1); else clearSave(); }   // 過關就存「下一關」；全破則清掉存檔   // 剛過關：稍等一下再放慶祝畫面
   if (!allOk) { celWon = false; clearTimeout(celTimer); }
   if (allOk) sel = null;
   syncSel();
@@ -686,7 +706,7 @@ function birdSvg(i) { const b = BIRDS[i % BIRDS.length]; return `<svg viewBox="0
 let hint = 0, armed = false, hintTarget = null, birdTimer = 0, birdAnim = null, birdEl = null, birdLayer = null, toastTimer = 0;
 const birdRnd = (a, b) => a + Math.random() * (b - a);
 function toast(msg) { const t = document.getElementById('birdToast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200); }
-function updateBadge() { const b = document.getElementById('hintBadge'); if (!hint) armed = false; b.classList.toggle('has', hint > 0); b.classList.toggle('armed', armed); b.title = hint ? '提示 1/1：先點一個還沒填的格子，再按我，會用光圈標出答案字牌' : '提示 0/1：點一下飛過的鳥可以獲得一次提示'; }
+function updateBadge() { saveProgress(); const b = document.getElementById('hintBadge'); if (!hint) armed = false; b.classList.toggle('has', hint > 0); b.classList.toggle('armed', armed); b.title = hint ? '提示 1/1：先點一個還沒填的格子，再按我，會用光圈標出答案字牌' : '提示 0/1：點一下飛過的鳥可以獲得一次提示'; }
 function clearHintRing() { if (hintTarget) hintTarget.classList.remove('hint-ring'); hintTarget = null; }
 function useHint(k) {   // 點「尚未作答」的格子：有提示就用光圈標出對應答案字牌
   if (!hint || state[k].val) return;   // 只由玩家按「提」觸發
@@ -742,11 +762,15 @@ document.getElementById('hintBadge').onclick = () => {   // 用法：先點一�
 updateBadge();
 document.getElementById('undo').onclick = () => { Object.keys(state).forEach(k => take(k)); refreshLines(); };
 document.getElementById('reset').onclick = build;
-document.getElementById('restart').onclick = () => { if (confirm('重新開局會回到一星第 1 關，並重新排列各關順序。確定嗎？')) { LEVELS = makeRun(); cur = 0; build(); } };
+document.getElementById('restart').onclick = () => { if (confirm('重新開局會清除目前的進度，回到 ★1 第 1 關，並重新排列各關順序。確定嗎？')) { LEVELS = makeRun(); cur = 0; build(); } };
 window.__birds = { spawn: birdSpawn, hint: () => hint, svg: birdSvg, BIRDS, giveHint: () => { hint = 1; updateBadge(); }, arm: () => { armed = true; updateBadge(); }, armed: () => armed, ring: () => hintTarget };
 window.__run = { makeRun, ALL, order: () => LEVELS, cur: () => cur };
 window.__idiom = { state: () => state, tiles: () => tiles, L: () => L, setLevel: i => { cur = i; build(); }, WORDS, place, take, startDrag, build };
+const resumed = loadSave();
+if (resumed) hint = resumed.hint;
+saveReady = true; updateBadge();
 build();
+if (resumed && (cur > 0 || hint)) toast(`已從上次進度繼續：★${tierOf(cur)} 第 ${posOf(cur) + 1} 關。想從頭玩請按「重新開局」。`);
 })();
 </script>
 <script>
